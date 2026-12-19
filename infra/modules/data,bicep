@@ -1,0 +1,166 @@
+param workloadName string
+param env string
+param location string
+param uniqueSuffix string
+param appIdentityPrincipalId string
+param deployerPrincipalId string
+param tags object
+
+var roles = {
+  storageBlobDataContributor: 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+  serviceBusDataOwner: '090c5cfd-751d-490a-894a-3ce6f1109419'
+  cosmosDbBuiltInDataContributor: '00000000-0000-0000-0000-000000000002'
+}
+
+// Storage Account (Max 24 chars, alphanumeric only)
+var storageName = take('st${workloadName}${env}${uniqueSuffix}', 24)
+
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: storageName
+  location: location
+  tags: tags
+  sku: { name: 'Standard_LRS' }
+  kind: 'StorageV2'
+  properties: {
+    allowSharedKeyAccess: false
+    minimumTlsVersion: 'TLS1_2'
+    supportsHttpsTrafficOnly: true
+  }
+}
+
+resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+  parent: storage
+  name: 'default'
+}
+
+resource runbooksContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobService
+  name: 'it-runbooks'
+}
+
+// Azure Service Bus (Async Ticket Queue + DLQ)
+resource serviceBus 'Microsoft.ServiceBus/namespaces@2022-10-01-preview' = {
+  name: 'sb-${workloadName}-${env}-${uniqueSuffix}'
+  location: location
+  tags: tags
+  sku: {
+    name: 'Standard'
+    tier: 'Standard'
+  }
+  properties: {
+    disableLocalAuth: true
+  }
+}
+
+resource ticketQueue 'Microsoft.ServiceBus/namespaces/queues@2022-10-01-preview' = {
+  parent: serviceBus
+  name: 'incoming-tickets'
+  properties: {
+    deadLetteringOnMessageExpiration: true
+    maxDeliveryCount: 5
+    lockDuration: 'PT2M'
+  }
+}
+
+// Azure Cosmos DB Serverless (LangGraph State Checkpoints)
+resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-05-15' = {
+  name: 'cosmos-${workloadName}-${env}-${uniqueSuffix}'
+  location: location
+  tags: tags
+  kind: 'GlobalDocumentDB'
+  properties: {
+    databaseAccountOfferType: 'Standard'
+    disableLocalAuth: true
+    capabilities: [{ name: 'EnableServerless' }]
+    locations: [{ locationName: location, failoverPriority: 0 }]
+  }
+}
+
+resource cosmosDb 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases@2024-05-15' = {
+  parent: cosmos
+  name: 'agent-state-db'
+  properties: {
+    resource: { id: 'agent-state-db' }
+  }
+}
+
+resource cosmosContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2024-05-15' = {
+  parent: cosmosDb
+  name: 'checkpoints'
+  properties: {
+    resource: {
+      id: 'checkpoints'
+      partitionKey: {
+        paths: ['/thread_id']
+        kind: 'Hash'
+      }
+    }
+  }
+}
+
+// RBAC: Managed Identity
+resource appStorageRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(storage.id, appIdentityPrincipalId, roles.storageBlobDataContributor)
+  scope: storage
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.storageBlobDataContributor)
+    principalId: appIdentityPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource appSbRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(serviceBus.id, appIdentityPrincipalId, roles.serviceBusDataOwner)
+  scope: serviceBus
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.serviceBusDataOwner)
+    principalId: appIdentityPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource appCosmosRbac 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-05-15' = {
+  parent: cosmos
+  name: guid(cosmos.id, appIdentityPrincipalId, roles.cosmosDbBuiltInDataContributor)
+  properties: {
+    roleDefinitionId: '${cosmos.id}/sqlRoleDefinitions/${roles.cosmosDbBuiltInDataContributor}'
+    principalId: appIdentityPrincipalId
+    scope: cosmos.id
+  }
+}
+
+// RBAC: Local Developer (Conditional)
+resource devStorageRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(deployerPrincipalId)) {
+  name: guid(storage.id, deployerPrincipalId, roles.storageBlobDataContributor)
+  scope: storage
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.storageBlobDataContributor)
+    principalId: deployerPrincipalId
+    principalType: 'User'
+  }
+}
+
+resource devSbRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(deployerPrincipalId)) {
+  name: guid(serviceBus.id, deployerPrincipalId, roles.serviceBusDataOwner)
+  scope: serviceBus
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.serviceBusDataOwner)
+    principalId: deployerPrincipalId
+    principalType: 'User'
+  }
+}
+
+resource devCosmosRbac 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-05-15' = if (!empty(deployerPrincipalId)) {
+  parent: cosmos
+  name: guid(cosmos.id, deployerPrincipalId, roles.cosmosDbBuiltInDataContributor)
+  properties: {
+    roleDefinitionId: '${cosmos.id}/sqlRoleDefinitions/${roles.cosmosDbBuiltInDataContributor}'
+    principalId: deployerPrincipalId
+    scope: cosmos.id
+  }
+}
+
+output storageAccountName string = storage.name
+output storageAccountId string = storage.id
+output cosmosEndpoint string = cosmos.properties.documentEndpoint
+output serviceBusNamespace string = '${serviceBus.name}.servicebus.windows.net'
