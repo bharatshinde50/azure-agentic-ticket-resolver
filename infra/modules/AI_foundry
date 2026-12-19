@@ -1,0 +1,203 @@
+param workloadName string
+param env string
+param location string
+param uniqueSuffix string
+param appIdentityPrincipalId string
+param deployerPrincipalId string
+param tags object
+
+var roles = {
+  cognitiveServicesOpenAIUser: '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
+  cognitiveServicesLanguageReader: '7628b7b8-a8b2-4cdc-b46f-e9b35248918e'
+  azureAiDeveloper: '64702f94-c441-49e6-a78b-ef80e0188fee'
+}
+
+// Azure AI Services (Foundry Model Inference Endpoint)
+resource aiServices 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
+  name: 'ais-${workloadName}-${env}-${uniqueSuffix}'
+  location: location
+  tags: tags
+  kind: 'AIServices'
+  sku: { name: 'S0' }
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    customSubDomainName: 'ais-${workloadName}-${env}-${uniqueSuffix}'
+    disableLocalAuth: true
+    publicNetworkAccess: 'Enabled'
+  }
+}
+
+resource gpt4oMini 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
+  parent: aiServices
+  name: 'gpt-4o-mini'
+  sku: { name: 'GlobalStandard', capacity: 30 }
+  properties: {
+    model: { format: 'OpenAI', name: 'gpt-4o-mini', version: '2024-07-18' }
+  }
+}
+
+resource gpt4o 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
+  parent: aiServices
+  name: 'gpt-4o'
+  dependsOn: [gpt4oMini]
+  sku: { name: 'GlobalStandard', capacity: 20 }
+  properties: {
+    model: { format: 'OpenAI', name: 'gpt-4o', version: '2024-08-06' }
+  }
+}
+
+resource embeddingModel 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
+  parent: aiServices
+  name: 'text-embedding-3-small'
+  dependsOn: [gpt4o]
+  sku: { name: 'GlobalStandard', capacity: 30 }
+  properties: {
+    model: { format: 'OpenAI', name: 'text-embedding-3-small', version: '1' }
+  }
+}
+
+// Azure AI Language (Pre-Inference PII Redaction)
+resource aiLanguage 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
+  name: 'lang-${workloadName}-${env}-${uniqueSuffix}'
+  location: location
+  tags: tags
+  kind: 'TextAnalytics'
+  sku: { name: 'S' }
+  properties: {
+    customSubDomainName: 'lang-${workloadName}-${env}-${uniqueSuffix}'
+    disableLocalAuth: true
+  }
+}
+
+// Dedicated Foundry Hub Storage & Key Vault
+resource foundryStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: take('stfnd${workloadName}${env}${uniqueSuffix}', 24)
+  location: location
+  tags: tags
+  sku: { name: 'Standard_LRS' }
+  kind: 'StorageV2'
+  properties: {
+    minimumTlsVersion: 'TLS1_2'
+    supportsHttpsTrafficOnly: true
+  }
+}
+
+resource foundryKeyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
+  name: take('kv-${workloadName}-${env}-${uniqueSuffix}', 24)
+  location: location
+  tags: tags
+  properties: {
+    tenantId: subscription().tenantId
+    sku: { family: 'A', name: 'standard' }
+    enableRbacAuthorization: true
+  }
+}
+
+// Azure AI Foundry Hub
+resource aiHub 'Microsoft.MachineLearningServices/workspaces@2024-10-01' = {
+  name: 'hub-${workloadName}-${env}-${uniqueSuffix}'
+  location: location
+  tags: tags
+  kind: 'Hub'
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    friendlyName: 'IT Support AI Foundry Hub'
+    storageAccount: foundryStorage.id
+    keyVault: foundryKeyVault.id
+  }
+}
+
+// Azure AI Foundry Project
+resource aiProject 'Microsoft.MachineLearningServices/workspaces@2024-10-01' = {
+  name: 'proj-${workloadName}-${env}-${uniqueSuffix}'
+  location: location
+  tags: tags
+  kind: 'Project'
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    friendlyName: 'IT Support Ticket Resolver Project'
+    hubResourceId: aiHub.id
+  }
+}
+
+// Connection linking Foundry Hub to Azure AI Services
+resource aiServicesConnection 'Microsoft.MachineLearningServices/workspaces/connections@2024-10-01' = {
+  parent: aiHub
+  name: 'aoai-connection'
+  properties: {
+    category: 'AIServices'
+    target: aiServices.properties.endpoint
+    authType: 'AAD'
+    isSharedToAll: true
+    metadata: {
+      ApiType: 'Azure'
+      ResourceId: aiServices.id
+    }
+  }
+}
+
+// RBAC: Managed Identity & Developer
+resource appOpenAiRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(aiServices.id, appIdentityPrincipalId, roles.cognitiveServicesOpenAIUser)
+  scope: aiServices
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.cognitiveServicesOpenAIUser)
+    principalId: appIdentityPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource appLangRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(aiLanguage.id, appIdentityPrincipalId, roles.cognitiveServicesLanguageReader)
+  scope: aiLanguage
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.cognitiveServicesLanguageReader)
+    principalId: appIdentityPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource appFoundryRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(aiProject.id, appIdentityPrincipalId, roles.azureAiDeveloper)
+  scope: aiProject
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.azureAiDeveloper)
+    principalId: appIdentityPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource devOpenAiRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(deployerPrincipalId)) {
+  name: guid(aiServices.id, deployerPrincipalId, roles.cognitiveServicesOpenAIUser)
+  scope: aiServices
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.cognitiveServicesOpenAIUser)
+    principalId: deployerPrincipalId
+    principalType: 'User'
+  }
+}
+
+resource devLangRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(deployerPrincipalId)) {
+  name: guid(aiLanguage.id, deployerPrincipalId, roles.cognitiveServicesLanguageReader)
+  scope: aiLanguage
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.cognitiveServicesLanguageReader)
+    principalId: deployerPrincipalId
+    principalType: 'User'
+  }
+}
+
+resource devFoundryRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(deployerPrincipalId)) {
+  name: guid(aiProject.id, deployerPrincipalId, roles.azureAiDeveloper)
+  scope: aiProject
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.azureAiDeveloper)
+    principalId: deployerPrincipalId
+    principalType: 'User'
+  }
+}
+
+output aiFoundryEndpoint string = aiServices.properties.endpoint
+output aiProjectName string = aiProject.name
+output aiLanguageEndpoint string = aiLanguage.properties.endpoint
+output aiFoundryPrincipalId string = aiProject.identity.principalId
