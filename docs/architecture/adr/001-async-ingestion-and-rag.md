@@ -1,9 +1,5 @@
 # ADR-001: Asynchronous Ticket Ingestion & Hybrid RAG Knowledge Grounding
 
-* **Status:** Accepted
-* **Date:** 2026-12-19
-* **Deciders:** AI Solutions Architecture
-
 ## Context
 Enterprise IT support ticket volume is bursty—major incidents (e.g., VPN outages or identity provider failures) can trigger hundreds of simultaneous tickets within minutes. Additionally, IT runbooks and historical tickets contain exact error codes, CLI commands, and server names alongside natural language descriptions.
 
