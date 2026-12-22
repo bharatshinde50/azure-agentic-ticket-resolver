@@ -32,7 +32,7 @@ flowchart TD
 
     subgraph Guardrails ["2. Pre-Inference Security"]
         SB -->|Async Worker| PII["Azure AI Language<br/>(PII Redaction)"]
-        PII -->|Sanitized Text| ORCH["LangGraph State Machine<br/>(State persisted in Cosmos DB)"]
+        PII -->|Scrubbed Text| ORCH["LangGraph State Machine<br/>(State persisted in Cosmos DB)"]
     end
 
     subgraph AgenticWorkflow ["3. Multi-Agent Orchestration (Azure AI Foundry)"]
