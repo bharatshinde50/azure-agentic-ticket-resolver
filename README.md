@@ -1,22 +1,22 @@
 # AI-Projects
 
-# Enterprise Agentic IT Support Ticket Triage & Resolution System
+# Enterprise Agentic IT Support Ticket Triage & Resolution Application
 
 [![Azure AI Foundry](https://shields.io)](https://microsoft.com)
 [![Python 3.11+](https://shields.io)](https://python.org)
 [![LangGraph](https://shields.io)](https://github.io)
 [![Infrastructure](https://shields.io)](https://microsoft.com)
 
-An event-driven, production-grade agentic AI architecture built on **Azure AI Foundry** and **LangGraph**. This system automates enterprise IT support ticket classification, knowledge retrieval, and resolution drafting while enforcing pre-inference PII redaction, passwordless Zero-Trust security, and confidence-based Human-in-the-Loop (HITL) governance.
+An event-driven, production-grade agentic AI architecture built on **Azure AI Foundry** and **LangGraph**. This automates enterprise IT support ticket classification, knowledge retrieval, and resolution drafting while enforcing pre-inference PII redaction, passwordless Zero-Trust security, and confidence-based Human-in-the-Loop (HITL) governance.
 
 ---
 
 ## 1. Business Problem & Solution Overview
-Enterprise IT service desks face high ticket volumes, slow Mean Time to Resolution (MTTR), and strict data privacy requirements. Naive LLM wrappers fail in production due to hallucinations, unredacted sensitive data, and lack of deterministic fallback paths.
+Enterprise IT service desks face high ticket volumes, slow Mean Time to Resolution (MTTR), and strict data privacy requirements. LLM wrappers typically has following issues -  factual inaccuracies, exposed sensitive data, and lack of deterministic fallback paths.
 
 **Architectural Outcomes:**
 * **Automated L1/L2 Resolution:** Resolves repetitive access, software, and configuration tickets using grounded enterprise runbooks.
-* **Zero-Trust Privacy:** Strips Personally Identifiable Information (PII) via Azure AI Language *before* prompts reach foundation models.
+* **Zero-Trust Privacy:** Scrubs Personally Identifiable Information (PII) via Azure AI Language *before* prompts reach foundation models.
 * **Deterministic Governance:** Routes low-confidence or high-risk actions (e.g., production database access) to human engineers with full diagnostic context.
 
 ---
@@ -110,7 +110,7 @@ Estimated monthly Azure consumption for **10,000 support tickets/month** (avg. 1
 ### Local Development
 1. **Clone and install dependencies:**
    ```bash
-   git clone https://github.com<your-username>/azure-agentic-ticket-resolver.git
+   git clone https://github.com/bharatshinde50/azure-agentic-ticket-resolver.git
    cd azure-agentic-ticket-resolver
    pip install -e ".[dev]"
    ```
