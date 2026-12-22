@@ -1,9 +1,5 @@
 # ADR-002: Pre-Inference PII Redaction & Confidence-Based Human-in-the-Loop (HITL)
 
-* **Status:** Accepted
-* **Date:** 2026-12-19
-* **Deciders:** AI Solutions Architecture
-
 ## Context
 Employees frequently paste sensitive information into IT support tickets—including passwords, IP addresses, employee IDs, phone numbers, and payroll details. Furthermore, autonomous ticket closure carries operational risk if the agent hallucinates a troubleshooting step or misinterprets a critical security incident.
 
